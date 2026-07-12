@@ -1,61 +1,130 @@
-# ArabPoet: MLOps & AI Architecture Pipeline
+<div align="center">
 
-## Overview
-ArabPoet is an advanced, production-grade AI system engineered to tackle the complex computational problem of analyzing classical and modern Arabic poetry. This project demonstrates end-to-end MLOps capabilities, bridging the gap between deep learning research and scalable production deployment.
+# ArabPoet — RAG-Augmented Arabic Prosody Analyzer
 
-The core of the system is a State-Of-The-Art (SOTA) Multi-Task Learning (MTL) architecture that simultaneously predicts metrical structures (البحر), rhyme schemes (القافية), and detects metrical anomalies (الكسر العروضي).
+### Multi-task deep learning for classical Arabic poetry: meter, rhyme, and metrical-anomaly detection
 
-## AI Problem-Solving & Data Engineering
-Analyzing Arabic poetry computationally requires extreme sensitivity to phonetic structures, diacritics (Tashkeel), and rhythmic anomalies. 
-- **Character-Level Representation:** Transitioned from pure word embeddings to a character-level bifurcated encoding strategy that inherently captures the morphological and phonetic nuances of the Arabic language.
-- **Deep Cleansing & Deduplication:** Developed robust text normalization pipelines utilizing regular expressions to remove Tatweel (Kashida) and external noise while preserving critical diacritics.
-- **Capped Stratified Sampling:** Handled severe class imbalances across different poetic meters using capped sampling techniques, ensuring the model doesn't overfit to majority classes (e.g., الطويل).
-- **Synthetic Anomaly Injection:** Engineered a novel data augmentation pipeline that intelligently mutates diacritics and characters to simulate natural rhythmic breaks, creating robust training data for the anomaly detection branch.
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://python.org)
+[![PyTorch](https://img.shields.io/badge/PyTorch-AraBERT_MTL-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Microservice-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Qdrant](https://img.shields.io/badge/Qdrant-Poetry_RAG-DC244C)](https://qdrant.tech)
+[![Gemini](https://img.shields.io/badge/Gemini-Fallback_Layer-4285F4?logo=google&logoColor=white)](https://aistudio.google.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-## Model Architecture
-The AI engine leverages a highly specialized Dual-Branch Architecture optimized for MTL:
-- **Shared Encoder Foundation:** Employs AraBERT v02 to extract dense contextual embeddings, dynamically capturing semantic and structural relationships within the verse.
-- **Meter Classification Branch (Sequential + Attention):** Utilizes Bi-LSTMs combined with Attention Mechanisms to model the sequential rhythm of the poem, accurately classifying it into one of the standard Khalil meters.
-- **Anomaly Detection Branch (CNN + LSTM):** A parallel pathway designed for anomaly detection. It uses Conv1D layers to capture local phonetic deviations followed by an LSTM layer to identify structural breaks indicative of a metrical error.
-- **Rhyme Classification Branch:** A dedicated Convolutional head focused purely on the tail characters of the verse, optimized to predict the specific rhyme scheme.
+**A 3,000+ line production microservice that analyzes classical and modern Arabic poetry — predicting the meter (البحر), the rhyme (القافية), and detecting metrical breaks (الكسر العروضي) — combining a triple-head AraBERT model, automatic diacritization, a local poetry RAG knowledge base, and an LLM fallback layer.**
 
-## Advanced Training Dynamics
-To ensure the MTL heads do not destructively interfere, the system incorporates advanced optimization strategies:
-- **Projecting Conflicting Gradients (PCGrad):** Wraps the optimizer to prevent gradient interference between the three distinct tasks, forcing orthogonal gradient updates.
-- **Dynamic MTL Focal Loss:** Combines Homoscedastic Uncertainty weighting with Focal Loss to dynamically balance the loss contribution of meter classification, rhyme prediction, and error detection based on task difficulty.
-- **Multi-GPU Parallelization:** Implemented `torch.nn.DataParallel` and optimized DataLoader pipelines (`pin_memory`, `prefetch_factor`) to break I/O bottlenecks and scale training across multiple GPUs seamlessly.
+</div>
 
-## End-to-End Operational Pipelines
-Beyond the model, this repository showcases a complete operationalization strategy. The backend components are framed strictly as mechanisms to serve and scale the AI model in production:
-- **Inference Microservice (FastAPI):** A high-throughput, low-latency operational pipeline designed to serve inference requests. It elegantly wraps the PyTorch models and incorporates fallback mechanisms (e.g., LLMs via RAG/Gemini) for highly ambiguous inputs.
-- **Deployment Interface (Gradio):** An interactive UI layer built to stream predictions and visualize the AI's structural reasoning, serving as the client-facing proof-of-concept for the backend microservice.
-- **Scalable Architecture:** Designed with dependency injection and asynchronous request handling to seamlessly integrate into Dockerized environments and Kubernetes clusters.
+---
+
+## Why This Is a Hard Problem
+
+Arabic prosody depends on **phonetic patterns encoded in diacritics (tashkeel)** — marks that most real-world text omits. A correct system therefore has to (1) restore diacritics, (2) reason at character level rather than word level, and (3) distinguish deliberate poetic variation from actual metrical errors. This project implements all three.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    REQ["POST /analyze { verses }"] --> DIA["Automatic Diacritization Service<br/>CATT character-level transformer<br/>(encoder-decoder + custom tokenizer)<br/>app/services/diacritizer.py + catt_core/"]
+
+    DIA --> MTL["Triple-Head MTL Model (AraBERT v02 shared encoder)"]
+
+    subgraph HEADS["Multi-task heads"]
+        MTL --> M1["Meter branch<br/>Bi-LSTM + attention<br/>classifies the Khalilian meter"]
+        MTL --> M2["Anomaly branch<br/>Conv1D + LSTM<br/>detects metrical breaks"]
+        MTL --> M3["Rhyme branch<br/>convolutional head over<br/>verse-tail characters"]
+    end
+
+    M1 --> AGG["Structural analyzer<br/>app/services/structural_analyzer.py"]
+    M2 --> AGG
+    M3 --> AGG
+
+    AGG --> CONF{"Confident?"}
+    CONF -- "yes" --> RESP["Structured JSON response<br/>meter · rhyme · anomalies"]
+    CONF -- "ambiguous" --> RAG["Poetry RAG engine<br/>BGE-M3 embeddings · local Qdrant<br/>collection: arab_poetry_db"]
+    RAG --> LLM["Local Qwen LLM service"]
+    LLM -. "fallback" .-> GEM["Gemini fallback layer<br/>app/services/gemini_fallback.py"]
+    GEM --> RESP
+    LLM --> RESP
+```
+
+---
+
+## Model & Training Highlights (training notebook included)
+
+- **Character-level bifurcated encoding** — captures the morphological/phonetic nuances that word embeddings destroy.
+- **Synthetic anomaly injection** — a data-augmentation pipeline that intelligently mutates diacritics and characters to simulate natural rhythmic breaks, generating labeled training data for the anomaly branch.
+- **Capped stratified sampling** — controls severe class imbalance across meters (e.g. الطويل dominates classical corpora).
+- **PCGrad (Projecting Conflicting Gradients)** — wraps the optimizer to force orthogonal gradient updates and stop the three task heads from destructively interfering.
+- **Dynamic MTL focal loss** — homoscedastic-uncertainty weighting combined with focal loss balances the three tasks by difficulty during training.
+- **Multi-GPU training** — `torch.nn.DataParallel` with tuned DataLoaders (`pin_memory`, `prefetch_factor`).
+
+Full pipeline: [`structural-analysis-pipeline-arabpoet.ipynb`](structural-analysis-pipeline-arabpoet.ipynb)
+
+---
+
+## Service Components (all in this repo)
+
+| Component | Path | What It Does |
+|---|---|---|
+| FastAPI microservice | `arab_poet_microservice/app/` | layered app: routes / schemas / services / core config |
+| **CATT diacritizer** | `app/services/catt_core/` + `diacritizer.py` | full character-level Arabic tashkeel transformer (encoder-decoder, custom tokenizer) restoring diacritics before analysis |
+| Structural analyzer | `app/services/structural_analyzer.py` | runs the MTL model and assembles verse-level verdicts |
+| **Poetry RAG engine** | `app/services/rag_engine.py` | BGE-M3 embeddings in a local Qdrant collection; self-builds the DB from `data/poetry_rag_db.json` on first run |
+| Local LLM service | `app/services/local_llm.py` | Qwen-based local reasoning for ambiguous inputs |
+| Gemini fallback | `app/services/gemini_fallback.py` | cloud fallback when local inference is not confident |
+| Gradio MVP | `arab_poet_microservice/gradio_mvp/` | interactive UI layered with its own database / repository / security modules |
+
+---
 
 ## Getting Started
 
 ### Prerequisites
-- Python 3.10+
-- PyTorch & Transformers
-- FastAPI & Uvicorn
 
+- Python 3.10+, PyTorch, Transformers, FastAPI, Uvicorn
 
-### Initialization
-Once you have acquired the necessary weights:
+### Run the microservice
 
-1. Clone the repository and install the operational dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-2. **Launch the AI Microservice Pipeline:**
-   ```bash
-   cd arab_poet_microservice/app
-   uvicorn main:app --host 0.0.0.0 --port 8000
-   ```
-3. **Initialize the Deployment Interface:**
-   ```bash
-   python gradio_app.py
-   ```
-   Access the ML analysis dashboard at `http://localhost:7860`.
+```bash
+pip install -r requirements.txt
+
+cd arab_poet_microservice/app
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+### Run the Gradio interface
+
+```bash
+python gradio_app.py
+# open http://localhost:7860
+```
+
+> Model weights are not stored in the repository — train via the included notebook or place acquired weights as configured in `app/core/config.py`.
+
+---
+
+## API
+
+**`POST /analyze`** — accepts verses, returns the meter classification, rhyme scheme, and any detected metrical anomalies as a structured `PoemAnalysisResponse` (Pydantic).
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Encoder | AraBERT v02 (shared MTL backbone) |
+| Heads | Bi-LSTM + attention · Conv1D + LSTM · CNN rhyme head |
+| Diacritization | CATT character-level transformer |
+| Retrieval | Sentence-Transformers BGE-M3 + Qdrant (local, self-building) |
+| LLM layer | local Qwen + Gemini fallback |
+| Serving | FastAPI + Uvicorn + Pydantic · Gradio MVP |
+| Training | PyTorch, PCGrad, uncertainty-weighted focal loss, DataParallel |
+
+---
 
 ## License
-MIT License
+
+MIT — see [LICENSE](LICENSE).
