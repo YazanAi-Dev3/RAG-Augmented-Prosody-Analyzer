@@ -101,7 +101,7 @@ python gradio_app.py
 # open http://localhost:7860
 ```
 
-> Model weights are not stored in the repository — train via the included notebook or place acquired weights as configured in `app/core/config.py`.
+> **Artifacts not stored in the repository:** model weights (train via the included notebook, or place acquired weights as configured in `app/core/config.py`) and the RAG corpus `data/poetry_rag_db.json`, which `rag_engine.py` reads on first run to build the local Qdrant collection. Supply your own poetry corpus in that path — the meter/rhyme/anomaly model runs without it; only the RAG fallback layer needs it.
 
 ---
 
