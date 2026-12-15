@@ -84,6 +84,20 @@ Full pipeline: [`structural-analysis-pipeline-arabpoet.ipynb`](structural-analys
 ### Prerequisites
 
 - Python 3.10+, PyTorch, Transformers, FastAPI, Uvicorn
+- **Ollama** running locally for the RAG reasoning layer (`ollama pull qwen:8b`, matching `LOCAL_LLM_MODEL` in `app/core/config.py`)
+
+### Configuration (`.env`)
+
+Settings are loaded via `pydantic-settings` in `arab_poet_microservice/app/core/config.py`:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | `""` | API key for the cloud fallback layer (`gemini_fallback.py`) |
+| `OLLAMA_HOST` | `http://localhost:11434` | Local Ollama server URL |
+| `LOCAL_LLM_MODEL` | `qwen:8b` | Local LLM used for RAG-augmented generative analysis |
+| `CONFIDENCE_THRESHOLD` | `0.75` | Confidence floor below which generative tasks route to Gemini fallback |
+| `EMBEDDING_MODEL_PATH` | `models/bge-m3` | Local BGE-M3 embedding model path |
+| `QDRANT_STORAGE_PATH` | `local_qdrant_db` | Local Qdrant storage directory |
 
 ### Run the microservice
 
@@ -107,7 +121,38 @@ python gradio_app.py
 
 ## API
 
-**`POST /analyze`** — accepts verses, returns the meter classification, rhyme scheme, and any detected metrical anomalies as a structured `PoemAnalysisResponse` (Pydantic).
+**`POST /analyze`** — accepts a `PoemAnalysisRequest` (`poem_text` min 10 chars, `task`: `meter | rhyme | errors | explanation_simple | explanation_detailed | theme | question | all`, `is_full_poem`, optional `question`) and returns a `PoemAnalysisResponse`. Generative tasks run through local Qwen + Qdrant RAG first (`source: "local_qwen_rag"`) and fall back to Gemini (`source: "gemini_fallback"`) when confidence drops below `CONFIDENCE_THRESHOLD` (`0.75`).
+
+```bash
+curl -X POST http://localhost:8000/analyze \
+  -H "Content-Type: application/json" \
+  -d '{
+    "poem_text": "قفا نبك من ذكرى حبيب ومنزل ... بسقط اللوى بين الدخول فحومل",
+    "task": "all",
+    "is_full_poem": false
+  }'
+```
+
+```json
+{
+  "model_version": "ArabPoet-v1.0",
+  "results": {
+    "meter": { "result": "الطويل", "confidence": 0.94, "fail": false, "source": "local_model" },
+    "rhyme": { "result": "اللام", "confidence": 0.91, "fail": false, "source": "local_model" },
+    "errors": { "result": "سليم", "confidence": 0.05, "fail": false, "source": "local_model" },
+    "explanation": { "result": "...", "confidence": 0.82, "fail": false, "source": "local_qwen_rag" },
+    "theme": { "result": "...", "confidence": 0.82, "fail": false, "source": "local_qwen_rag" }
+  },
+  "overall_confidence": 0.89,
+  "overall_fail": false
+}
+```
+
+---
+
+## Evaluation Status
+
+Training runs, loss curves, and validation checks live in [`structural-analysis-pipeline-arabpoet.ipynb`](structural-analysis-pipeline-arabpoet.ipynb). Formal held-out accuracy/F1 benchmark tables per head (meter, rhyme, anomaly), end-to-end latency measurements, and an automated `pytest` suite are not yet published in this README.
 
 ---
 
